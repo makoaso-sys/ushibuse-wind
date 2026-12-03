@@ -10,7 +10,7 @@ permissions:
   contents: write              # 生成物を同じリポジトリに push するため
 
 concurrency:
-  group: forecast
+  group: forecast-dashboard
   cancel-in-progress: false
 
 jobs:
