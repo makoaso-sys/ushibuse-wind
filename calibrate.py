@@ -77,6 +77,12 @@ WEIGHT_FLOOR_MS = 0.5   # 強風重視の重み下限。弱風も0にはしな�
 MAX_LEAD_FIT = 24       # 重み・バイアスを当てはめる lead 範囲(検証した範囲)
 CALM_MS = 1.0           # これ未満の実測風速では風向が無意味なので風向評価から外す
 DIR_SKILL_MIN = 0.30    # 風向の集中度がこれ未満のモデルは風向合成に使わない
+# 合成重みを等重みへ引き寄せる割合。w = (1-λ)·w_opt + λ/K
+# 単体制約の最適重みは目的関数が平らなため月ごとに端から端へ揺れていた(gsm 0.41→0 など)。
+# 前向き検証(analysis/shrinkage_eval.py、README §18、2026-12-05)で λ=0.5 だけが事前の
+# 合格条件を満たした: MAE -0.0046 m/s、週あたりの重み移動量 0.086→0.043、判定の総誤り 77→75。
+# 改善ではなく「悪化させずに揺れを半分にする」安定化。冬型が入ったら同スクリプトで再検証する。
+WEIGHT_SHRINK = 0.5
 
 
 def dir_concentration(err_deg: np.ndarray) -> float:
@@ -261,14 +267,16 @@ def calibrate(obs: pd.DataFrame, db_path: str = DB_PATH, out_path: str = OUT_PAT
         weights = fit_weights(
             both[models].clip(lower=0).values, both["obs_spd"].values,
             np.clip(both["obs_spd"].values, WEIGHT_FLOOR_MS, None))
+        weights = (1 - WEIGHT_SHRINK) * weights + WEIGHT_SHRINK / len(models)
     else:   # 標本が足りないうちは等重み。無理に最適化しても過学習するだけ。
         print(f"  (照合 {len(both)} 件では重み推定に不足。等重みを使う)")
         weights = np.full(len(models), 1.0 / len(models))
 
     for m, wv in zip(models, weights):
         result["models"][m]["weight"] = round(float(wv), 4)
-    result["weight_method"] = ("simplex_on_bias_corrected"
+    result["weight_method"] = (f"simplex_on_bias_corrected_shrink{WEIGHT_SHRINK:g}"
                                if len(both) >= 100 else "equal")
+    result["weight_shrink"] = WEIGHT_SHRINK if len(both) >= 100 else None
     result["weight_n"] = int(len(both))
 
     # --- 風向の重み ---
@@ -284,7 +292,7 @@ def calibrate(obs: pd.DataFrame, db_path: str = DB_PATH, out_path: str = OUT_PAT
         dw = (result["models"][m]["weight"] / dir_tot) if skilled[m] and dir_tot > 0 else 0.0
         result["models"][m]["dir_weight"] = round(float(dw), 4)
 
-    print("\n=== アンサンブル重み (バイアス補正後・非負総和1) ===")
+    print(f"\n=== アンサンブル重み (バイアス補正後・非負総和1・等重みへ λ={WEIGHT_SHRINK:g} 縮小) ===")
     for m, v in sorted(result["models"].items(), key=lambda x: -x[1]["weight"]):
         note = "" if v["dir_weight"] > 0 else "  ← 風向は不使用"
         print(f"  {m:20s}: 風速 {v['weight']:.3f}  風向 {v['dir_weight']:.3f}"
