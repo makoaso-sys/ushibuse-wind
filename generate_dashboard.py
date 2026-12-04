@@ -220,8 +220,10 @@ def _load_obs(fa_iso: str, hours: int = 12) -> list | None:
 # チャート生成
 # ============================================================
 def make_chart(conn, fa: str, path: str) -> None:
+    # 影で収集しているモデル(PRODUCTION_MODELS 以外)は描かない
     models = [r["model"] for r in conn.execute(
-        "SELECT DISTINCT model FROM forecasts WHERE fetched_at=? ORDER BY model", (fa,))]
+        "SELECT DISTINCT model FROM forecasts WHERE fetched_at=? ORDER BY model", (fa,))
+        if r["model"] in pc.PRODUCTION_MODELS]
     fig, (ax1, ax2, ax3, ax4) = plt.subplots(4, 1, figsize=(9, 11.1), sharex=True,
                                              gridspec_kw={"height_ratios": [3, 0.7, 0.98, 0.82]})
     colors = {"jma_msm": "#d6336c", "jma_gsm": "#f08c00",
@@ -501,10 +503,11 @@ def make_chart(conn, fa: str, path: str) -> None:
     # ── パネル3: 天気・気温・降水（テキスト表形式） ──────────────
 
     # 全モデルのweather_code・降水量を取得（多数決・中央値計算用）
+    in_sql, in_args = pc.sql_in_production()
     all_wx = conn.execute(
-        """SELECT valid_time, weather_code, precipitation_mm FROM forecasts
-           WHERE fetched_at=? AND lead_hours<=?
-           ORDER BY valid_time""", (fa, MAX_LEAD)).fetchall()
+        f"""SELECT valid_time, weather_code, precipitation_mm FROM forecasts
+           WHERE fetched_at=? AND lead_hours<=? AND {in_sql}
+           ORDER BY valid_time""", (fa, MAX_LEAD, *in_args)).fetchall()
 
     # 気温は jma_msm と gfs_seamless の平均を使う。
     #

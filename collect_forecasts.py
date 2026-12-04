@@ -51,9 +51,15 @@ MODELS = [
     "jma_gsm",        # 気象庁全球モデル
     "ecmwf_ifs025",   # ECMWF IFS 0.25°
     "gfs_seamless",   # NOAA GFS
-    # --- 任意(識別子が変わることがある。動かなければコメントアウトのまま) ---
-    # "ecmwf_aifs025",   # ECMWF の AI モデル AIFS
-    # "gfs_graphcast025",# GFS GraphCast
+    # --- 影で収集(2026-12-05〜)。本番の判定・補正には入らない ---
+    # 本番に使うのは phase6_common.PRODUCTION_MODELS だけ。ここに足しただけでは効かない。
+    # 方式の違うモデルを並べて、冬型で割れた日にどちらが当たるかを見るために集める。
+    # 収集していない期間は後から遡れないので、評価より先に収集を始めている。
+    "ecmwf_aifs025_single",  # ECMWF の AI モデル AIFS(0.25°)。6時間刻みを1時間へ補間した値。
+                             # 突風は全時刻 null。旧ID "ecmwf_aifs025" は全時刻 null を返す
+    "ecmwf_ifs",             # ECMWF IFS 9km 版。上空(925/850hPa)は全時刻 null。
+                             # 格子点は 35.114, 138.841(浜の北北西約5kmの内陸)
+    # "gfs_graphcast025",# GFS GraphCast(未検証)
 ]
 
 # 取得する気象変数(Open-Meteo hourly 変数名)

@@ -41,6 +41,30 @@ SAFE_DIR_ARCS: list[tuple[float, float]] = []   # 空 = 風向で絞り込まな
 TARGET_HOURS_JST = [10, 14]
 JUDGE_WITHIN_H = 24
 
+# 本番(判定・補正・ダッシュボード・通知)に使うモデルの許可リスト。
+# wind.db に入っていても、ここに無いモデルは「影で収集するだけ」で本番には一切効かない。
+#
+# なぜ要るか: calibrate.py は wind.db の全モデルに重みを付け、さらに「全モデルが揃った
+# 時刻」だけで重みを推定する。許可リストなしで新モデルの収集を始めると、
+#   1) 検証していないモデルが翌時間から判定に入り、
+#   2) 重み推定の標本が新モデルの収集開始以降だけに縮む。
+# 新モデルを本番に入れるのは、前向き検証と decision_eval.py で確かめてから、ここに足す。
+#
+# 2026-12-05 から影で収集しているモデル(collect_forecasts.MODELS):
+#   ecmwf_aifs025_single  AI 学習型(AIFS)。6時間刻みを1時間へ補間した値・突風なし
+#   ecmwf_ifs             IFS 9km 版。上空(925/850hPa)の変数なし。格子点は浜の北北西約5kmの内陸
+PRODUCTION_MODELS: tuple[str, ...] = ("jma_msm", "jma_gsm", "ecmwf_ifs025", "gfs_seamless")
+
+
+def production_only(by_model: dict) -> dict:
+    """model -> 値 の辞書から、許可リストのモデルだけを残す。"""
+    return {m: v for m, v in by_model.items() if m in PRODUCTION_MODELS}
+
+
+def sql_in_production() -> tuple[str, tuple[str, ...]]:
+    """SQL の `model IN (...)` 句とその引数を返す。"""
+    return (f"model IN ({','.join('?' * len(PRODUCTION_MODELS))})", PRODUCTION_MODELS)
+
 
 # ============================================================
 # 風向ユーティリティ
@@ -88,13 +112,14 @@ def latest_fetched_at(conn: sqlite3.Connection) -> str | None:
 
 def snapshot(conn: sqlite3.Connection, fetched_at: str,
              max_lead: float = 48.0) -> list[dict]:
-    """最新スナップショットの将来予測を全モデル分返す。"""
-    q = """SELECT model, valid_time, lead_hours, wind_speed_ms, wind_dir_deg,
+    """最新スナップショットの将来予測を、本番モデル(PRODUCTION_MODELS)分だけ返す。"""
+    in_sql, in_args = sql_in_production()
+    q = f"""SELECT model, valid_time, lead_hours, wind_speed_ms, wind_dir_deg,
                   wind_u, wind_v
            FROM forecasts
-           WHERE fetched_at = ? AND lead_hours BETWEEN 0 AND ?
+           WHERE fetched_at = ? AND lead_hours BETWEEN 0 AND ? AND {in_sql}
            ORDER BY model, valid_time"""
-    return [dict(r) for r in conn.execute(q, (fetched_at, max_lead))]
+    return [dict(r) for r in conn.execute(q, (fetched_at, max_lead, *in_args))]
 
 
 def nearest_rows(rows: list[dict], target_lead: float) -> dict[str, dict]:
@@ -179,6 +204,7 @@ def corrected_weighted(chosen: dict[str, dict], vt_jst: datetime | None,
 
 def _aggregate(chosen: dict[str, dict], fa: str) -> dict | None:
     """モデル別の行(model->row)を集計して判定結果を返す。"""
+    chosen = production_only(chosen)    # 影で収集しているモデルは判定にも表示にも入れない
     if not chosen:
         return None
     per_model = []

@@ -27,6 +27,8 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
+from phase6_common import PRODUCTION_MODELS
+
 DB_PATH  = "wind.db"
 OUT_PATH = "calibration.json"
 ARCHIVE_DIR = "archive"   # archive_db.py が先月以前を移す先(forecasts_YYYY-MM.db)
@@ -162,6 +164,13 @@ def calibrate(obs: pd.DataFrame, db_path: str = DB_PATH, out_path: str = OUT_PAT
             "FROM forecasts WHERE lead_hours >= 0", conn))
         conn.close()
     fcast = pd.concat(frames, ignore_index=True).sort_values(["model", "valid_time"])
+    # 本番モデルだけで補正する。影で収集しているモデルを混ぜると重みが付くうえ、
+    # 下の「全モデルが揃った時刻」で重みを推定する処理の標本が、そのモデルの
+    # 収集開始以降だけに縮む(phase6_common.PRODUCTION_MODELS の説明を参照)。
+    shadow = sorted(set(fcast["model"]) - set(PRODUCTION_MODELS))
+    if shadow:
+        print(f"影で収集中のため補正から除外: {', '.join(shadow)}")
+    fcast = fcast[fcast["model"].isin(PRODUCTION_MODELS)]
     print(f"予測データ: {len(fcast)} 行 ({len(paths)} ファイル)")
 
     fcast["valid_time"] = pd.to_datetime(fcast["valid_time"]).dt.tz_localize(None)
