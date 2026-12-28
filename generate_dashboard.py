@@ -40,7 +40,10 @@ import numpy as np
 import obs_quality
 import phase6_common as pc
 
-MAX_LEAD = 48
+MAX_LEAD = 72
+# 気温・降水量の数字。72h表示で3h刻みが詰まり、13だと隣と接したため小さくした
+TEMP_FONTSIZE = 11
+PRECIP_FONTSIZE = 11
 
 _LAT = 35.074094   # 牛臥海岸
 _LON = 138.868262
@@ -584,7 +587,7 @@ def make_chart(conn, fa: str, path: str) -> None:
         temp = temp_map.get(vt)
         t_color = _temp_color(temp)
         ax3.text(x, 1.5, f"{temp:.0f}°" if temp is not None else "--",
-                 ha="center", va="center", fontsize=13, color=t_color, fontweight="bold")
+                 ha="center", va="center", fontsize=TEMP_FONTSIZE, color=t_color, fontweight="bold")
 
         # 降水量: 4モデル中央値 (y=0.5) — 四捨五入後の値で色を決定
         pvals = _precip_vals.get(vt, [])
@@ -593,7 +596,7 @@ def make_chart(conn, fa: str, path: str) -> None:
         precip_txt = str(precip_int) if precip_int is not None else "--"
         color = "#1565C0" if (precip_int or 0) > 0 else "#999"
         ax3.text(x, 0.5, precip_txt, ha="center", va="center",
-                 fontsize=13, color=color, fontweight="bold" if (precip_int or 0) > 0 else "normal")
+                 fontsize=PRECIP_FONTSIZE, color=color, fontweight="bold" if (precip_int or 0) > 0 else "normal")
 
     # 実測気温を灰字で気温行(y=1.5)に重ねる。3時間おき。
     # 左端(12h前)は数字がグラフからはみ出るため表示しない。
@@ -603,7 +606,7 @@ def make_chart(conn, fa: str, path: str) -> None:
             if temp is None or o[0] < chart_left + timedelta(hours=1):
                 continue
             ax3.text(o[0], 1.5, f"{temp:.0f}°", ha="center", va="center",
-                     fontsize=13, color="#666", fontweight="bold")
+                     fontsize=TEMP_FONTSIZE, color="#666", fontweight="bold")
 
     ax3.grid(alpha=.2, axis="x")
 
@@ -637,7 +640,7 @@ def make_chart(conn, fa: str, path: str) -> None:
     ax4.grid(alpha=0.2, axis="x")
     ax4.tick_params(axis="x", labelbottom=False)
 
-    ax1.set_xlim(chart_left, chart_right)   # 共有軸: 実測窓(左)〜48h先(右)に固定
+    ax1.set_xlim(chart_left, chart_right)   # 共有軸: 実測窓(左)〜MAX_LEAD先(右)に固定
     # 下端は干潮の注記(軸の外にはみ出す)用に少し空ける
     plt.tight_layout(rect=(0, 0.028, 1, 1))
 

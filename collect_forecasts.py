@@ -102,7 +102,7 @@ HOURLY_VARS = [
     "cloud_cover",
 ]
 
-FORECAST_DAYS = 3          # 12〜24h をカバーするのに十分(MSM の地平線にも収まる)
+FORECAST_DAYS = 4          # UTC 0時起点の日数。表示の72h先を発表時刻に依らず確保するには4日要る
 PAST_DAYS = 1              # 過去分も取得し、実測(直近12h)と予測を現在時刻で連続にする
 PAST_KEEP_HOURS = 13       # 表示用に残す過去hourの範囲(実測窓12h+余裕)。これ以前は捨てる
 WIND_SPEED_UNIT = "ms"     # m/s で取得(u/v 計算が素直。1kt = 0.514 m/s)
@@ -367,7 +367,7 @@ def fetch_model(model: str, fetched_at: datetime,
 # ============================================================
 
 def demo_payload(model: str, fetched_at: datetime) -> dict:
-    """48時間ぶんのそれらしい海陸風サイクルを合成する。"""
+    """FORECAST_DAYS 日ぶんのそれらしい海陸風サイクルを合成する。"""
     # 当日 00:00 UTC から開始(Open-Meteo は time が 0:00 始まり)
     start = fetched_at.replace(hour=0, minute=0, second=0, microsecond=0)
     times, speed, wdir, pres, temp = [], [], [], [], []

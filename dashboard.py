@@ -22,7 +22,7 @@ import streamlit as st
 import phase6_common as pc
 
 DB_PATH = "wind.db"
-MAX_LEAD = 48
+MAX_LEAD = 72
 
 st.set_page_config(page_title="牛臥海岸 風予測", page_icon="🏄", layout="centered")
 st.title("🏄 牛臥海岸 風予測")
@@ -62,7 +62,7 @@ for col, hour in zip(cols, pc.TARGET_HOURS_JST):
         st.write(f"**{verdict}**　モデル別 {ev['agree']}")
 
 # ============================================================
-# 複数モデルの風速予測チャート(次48時間)
+# 複数モデルの風速予測チャート(次72時間)
 # ============================================================
 rows = pc.snapshot(conn, fa, max_lead=MAX_LEAD)
 df = pd.DataFrame(rows)
