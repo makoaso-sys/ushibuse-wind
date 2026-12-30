@@ -60,6 +60,8 @@ for col, hour in zip(cols, pc.TARGET_HOURS_JST):
             delta_color="off",
         )
         st.write(f"**{verdict}**　モデル別 {ev['agree']}")
+        if ev["reference_speed_ms"] is not None:
+            st.caption(f"参考(補正の見直し案): {ev['reference_speed_ms']:.1f} m/s　判定には不使用")
 
 # ============================================================
 # 複数モデルの風速予測チャート(次72時間)

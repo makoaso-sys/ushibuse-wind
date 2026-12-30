@@ -149,6 +149,45 @@ def fit_weights(X: np.ndarray, y: np.ndarray, w: np.ndarray,
     return b
 
 
+def fit_reference(d: pd.DataFrame, models: list[str]) -> dict[str, dict] | None:
+    """参考表示用の補正。本番と同じ2段(日周バイアス→縮小つき重み)で、実測風速の重みだけを外す。
+
+    本番は実測風速で重み付けして当てはめるため、高めに予測するほど得になり、2026-08〜12 の
+    前向き検証で平均 +0.8〜0.9 m/s 高めに出ていた(analysis/README.md §20)。ここでは各 valid_time
+    を等しく扱う。全体の MAE は下がるが、強風の日は本番より低めに出る。
+    **出走判定・通知には使わない。** 2027-01〜02 のデータで合否を決めるまでの並走用。
+
+    d の列: model, valid_time, wind_speed_ms, obs_spd。lead は MAX_LEAD_FIT 以下に絞って渡す。
+    標本不足なら None。検証(analysis/unweighted_eval.py)もこの関数を import して使う。
+    """
+    d = d[["model", "valid_time", "wind_speed_ms", "obs_spd"]].copy()
+    d["hour_jst"] = (d["valid_time"] + pd.Timedelta(hours=9)).dt.hour
+    out: dict[str, dict] = {}
+    for m in models:
+        g = d[d["model"] == m]
+        if g.empty:
+            return None
+        # 同じ時刻を何回もの発表が予測するので、1時刻の合計が1になるようにする
+        w = 1.0 / g.groupby("valid_time")["obs_spd"].transform("size").values
+        err = (g["wind_speed_ms"] - g["obs_spd"]).values
+        out[m] = {"bias_overall": round(float(np.average(err, weights=w)), 4),
+                  "hourly_bias": fit_hourly_bias(g["hour_jst"].values, err, w)}
+        d.loc[g.index, "wind_speed_ms"] -= g["hour_jst"].map(
+            lambda h, hb=out[m]["hourly_bias"]: hb[str(int(h))]).astype(float)
+    wide = d.pivot_table(index="valid_time", columns="model",
+                         values="wind_speed_ms", observed=True)
+    both = wide.join(d.groupby("valid_time")["obs_spd"].first()).dropna(
+        subset=models + ["obs_spd"])
+    if len(both) < 100:
+        return None
+    weights = fit_weights(both[models].clip(lower=0).values, both["obs_spd"].values,
+                          np.ones(len(both)))
+    weights = (1 - WEIGHT_SHRINK) * weights + WEIGHT_SHRINK / len(models)
+    for m, wv in zip(models, weights):
+        out[m]["weight"] = round(float(wv), 4)
+    return out
+
+
 def circ_diff(a: pd.Series, b: pd.Series) -> pd.Series:
     """円環差分 (a - b) を [-180, 180) に丸める。"""
     return ((a - b) + 180) % 360 - 180
@@ -278,6 +317,11 @@ def calibrate(obs: pd.DataFrame, db_path: str = DB_PATH, out_path: str = OUT_PAT
                                if len(both) >= 100 else "equal")
     result["weight_shrink"] = WEIGHT_SHRINK if len(both) >= 100 else None
     result["weight_n"] = int(len(both))
+
+    # --- 参考表示用の補正(判定・通知には使わない。fit_reference の説明を参照) ---
+    ref = fit_reference(merged[merged["lead_hours"] <= MAX_LEAD_FIT], models)
+    if ref is not None:
+        result["reference"] = {"method": "unweighted_bias_and_simplex", "models": ref}
 
     # --- 風向の重み ---
     # 風速とは別に持つ。風向に情報を持たないモデルを混ぜると全体が劣化するため。

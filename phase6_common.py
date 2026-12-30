@@ -198,6 +198,25 @@ def corrected_weighted(chosen: dict[str, dict], vt_jst: datetime | None,
     return speed, dir_deg
 
 
+def reference_calibration(cal: dict | None = None) -> dict | None:
+    """参考表示用の補正(calibration.json の reference)を cal と同じ形で返す。無ければ None。
+
+    calibrate.fit_reference() が作る「実測風速の重みを外した補正」。2027-01〜02 のデータで
+    合否を決めるまでの並走用で、出走判定・通知には使わない(analysis/README.md §20)。
+    """
+    cal = cal if cal is not None else load_calibration()
+    ref = (cal or {}).get("reference")
+    return ref if ref and ref.get("models") else None
+
+
+def reference_speed(chosen: dict[str, dict], vt_jst: datetime | None) -> float | None:
+    """参考予測の風速(m/s)。風向は本番と共通なので返さない。"""
+    ref = reference_calibration()
+    if ref is None:
+        return None
+    return corrected_weighted(chosen, vt_jst, ref)[0]
+
+
 # ============================================================
 # 出走可否の判定 — 補正済み加重平均風速が出走レンジに入るか
 # ============================================================
@@ -239,6 +258,7 @@ def _aggregate(chosen: dict[str, dict], fa: str) -> dict | None:
     speed = round(w_speed if w_speed is not None else raw_sp, 1)
     dir_deg = w_dir if w_dir is not None else raw_dir
     source = "corrected_weighted" if w_speed is not None else "simple_mean"
+    ref_speed = reference_speed(chosen, vt_jst)     # 参考表示だけ。判定には使わない
 
     return {
         "fetched_at": fa,
@@ -248,6 +268,7 @@ def _aggregate(chosen: dict[str, dict], fa: str) -> dict | None:
         "mean_compass": compass16(dir_deg),
         "speed_source": source,
         "raw_mean_speed_ms": round(raw_sp, 1),   # 補正前の単純平均(参考)
+        "reference_speed_ms": round(ref_speed, 1) if ref_speed is not None else None,
         "agree": f"{n_sail}/{n}",                # 参考表示。判定には使わない
         "n_sail": n_sail, "n_models": n,
         "sailable": SAIL_MIN_MS <= speed <= SAIL_MAX_MS,

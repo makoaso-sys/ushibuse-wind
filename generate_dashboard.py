@@ -44,6 +44,11 @@ MAX_LEAD = 72
 # 気温・降水量の数字。72h表示で3h刻みが詰まり、13だと隣と接したため小さくした
 TEMP_FONTSIZE = 11
 PRECIP_FONTSIZE = 11
+# 参考予測の線。判定には使わない並走表示(analysis/README.md §20)
+# 系列5色との対は analysis/validate_palette.py で合格。判定時刻の縦線(#6741d9)とは色が近いが、
+# あちらは時刻ラベル付きの縦の点線なので形で区別する
+REF_COLOR = "#845ef7"
+REF_LABEL = "参考: 補正の見直し案"
 
 _LAT = 35.074094   # 牛臥海岸
 _LON = 138.868262
@@ -295,6 +300,21 @@ def make_chart(conn, fa: str, path: str) -> None:
             ax1.plot(ens_t, ens_ms, color="#111", lw=2.8, ls="--",
                      label="加重平均（補正済み）", zorder=6)
 
+    # 参考予測(実測風速の重みを外した補正)。判定には使わない。古い calibration.json には無い
+    ref = pc.reference_calibration(cal)
+    if ref:
+        chosen_by_time: dict = {}
+        in_sql, in_args = pc.sql_in_production()
+        for r in conn.execute(
+                f"""SELECT model, valid_time, wind_speed_ms, wind_u, wind_v FROM forecasts
+                    WHERE fetched_at=? AND lead_hours<=? AND {in_sql}""",
+                (fa, MAX_LEAD, *in_args)):
+            chosen_by_time.setdefault(_jst_naive(r["valid_time"]), {})[r["model"]] = r
+        ref_t = sorted(chosen_by_time)
+        ref_ms = [pc.corrected_weighted(chosen_by_time[ti], ti, ref)[0] for ti in ref_t]
+        ref_ms = [np.nan if v is None else v for v in ref_ms]
+        ax1.plot(ref_t, ref_ms, color=REF_COLOR, lw=2.0, ls="-.", label=REF_LABEL, zorder=5.5)
+
     # 突風の加重平均
     gust_by_time: dict = {}
     n_models = max(len(models), 1)
@@ -363,7 +383,8 @@ def make_chart(conn, fa: str, path: str) -> None:
     # 凡例: 加重平均を先頭に、個別モデルを後ろに
     handles_dict = {line.get_label(): line for line in ax1.get_lines()}
     ordered_handles, ordered_labels = [], []
-    for lbl in ["実測 風速", "実測 突風", "加重平均（補正済み）", "突風Gust(加重平均)"]:
+    for lbl in ["実測 風速", "実測 突風", "加重平均（補正済み）", REF_LABEL,
+                "突風Gust(加重平均)"]:
         if lbl in handles_dict:
             ordered_handles.append(handles_dict[lbl])
             ordered_labels.append(lbl)
@@ -686,6 +707,7 @@ HTML = """<!doctype html>
   .ok {{ color: #2f9e44; }}
   .no {{ color: #e8590c; }}
   img {{ width: 100%; height: auto; border: 1px solid #ccc8; border-radius: 12px; }}
+  .card .ref {{ color: #888; font-size: .8rem; margin-top: 6px; }}
   .note {{ color: #888; font-size: .8rem; margin-top: 10px; }}
 </style>
 </head>
@@ -695,7 +717,7 @@ HTML = """<!doctype html>
 <div class="cards">{cards}</div>
 <img src="forecast.png?v={ver}" alt="複数モデル風予測">
 <p class="note">出走判定は 10:00 / 14:00（JST）時点の補正済み加重平均風速に基づく（補正データがない場合は単純平均）。このページは約30分ごとに自動再読込します。</p>
-<p class="note">【出走判定条件】風速 {smin:.0f}〜{smax:.0f} m/s（風向は判定に使っていません。表示のみ）</p>
+<p class="note">【出走判定条件】風速 {smin:.0f}〜{smax:.0f} m/s（風向は判定に使っていません。表示のみ）</p>{ref_note}
 </body>
 </html>
 """
@@ -704,12 +726,20 @@ CARD = """<div class="card">
   <div class="lead">{when}</div>
   <div class="v">{speed:.1f} m/s</div>
   <div>{compass}（{deg}°）</div>
-  <div class="verdict {cls}">{verdict}</div>
+  <div class="verdict {cls}">{verdict}</div>{ref}
 </div>"""
+
+
+CARD_REF = """
+  <div class="ref">参考: {speed:.1f} m/s（判定には不使用）</div>"""
+
+REF_NOTE = """
+<p class="note">【参考: 補正の見直し案】検証中の別の補正による予測です。全体の誤差は小さい一方、強く吹く日は低めに出る傾向があります。出走判定と通知には使っていません。</p>"""
 
 
 def make_html(conn, fa: str, path: str) -> None:
     cards = []
+    has_ref = False
     for vt_iso in pc.next_n_clock_valid_times(conn, fa, pc.TARGET_HOURS_JST):
         # 補正済み加重平均の風速・風向、およびそれに基づく出走可否は
         # phase6_common.evaluate_at() が返す(notify.py と同じ判定を使う)。
@@ -718,7 +748,10 @@ def make_html(conn, fa: str, path: str) -> None:
             continue
         vt = ev["valid_time_jst"]
         when = vt.strftime(f"%-m/%-d({_WD[vt.weekday()]}) %H:%M") if vt else "-"
+        ref_speed = ev["reference_speed_ms"]
+        has_ref = has_ref or ref_speed is not None
         cards.append(CARD.format(
+            ref=CARD_REF.format(speed=ref_speed) if ref_speed is not None else "",
             when=when, speed=ev["mean_speed_ms"],
             compass=ev["mean_compass"], deg=ev["mean_dir_deg"],
             cls="ok" if ev["sailable"] else "no",
@@ -727,7 +760,8 @@ def make_html(conn, fa: str, path: str) -> None:
     updated = f"{_fa.month}/{_fa.day}({_WD[_fa.weekday()]}) {_fa:%H:%M}"
     ver = re.sub(r"\D", "", fa)[:12]
     html = HTML.format(updated=updated, smin=pc.SAIL_MIN_MS, smax=pc.SAIL_MAX_MS,
-                       cards="".join(cards), ver=ver)
+                       cards="".join(cards), ver=ver,
+                       ref_note=REF_NOTE if has_ref else "")
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
 
